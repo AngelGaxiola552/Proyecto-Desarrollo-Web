@@ -64,6 +64,10 @@ function createScan(req, res, next) {
     const args    = buildArgs(host, options);
     const preview = buildPreview(host, options);
 
+    // Cuándo se marcó "Tengo autorización". Si no llega o viene con una fecha futura, se usa la hora actual.
+    const ahora = new Date();
+    const authorizedAt = data.authorizedAt && new Date(data.authorizedAt) <= ahora ? new Date(data.authorizedAt) : ahora;
+
     const scan = {
       id:             newId(),
       userId:         req.user.id,
@@ -73,6 +77,7 @@ function createScan(req, res, next) {
       profileId:      data.profileId || null,
       options,
       commandPreview: preview,
+      authorizedAt,
       status:         'running',
       startedAt:      new Date(),
       finishedAt:     null,
@@ -83,7 +88,7 @@ function createScan(req, res, next) {
     };
     scans.unshift(scan);
 
-    log({ userId: req.user.id, action: 'scan.start', entity: 'scans', entityId: scan.id, meta: { host, command: preview }, ip: req.ip });
+    log({ userId: req.user.id, action: 'scan.start', entity: 'scans', entityId: scan.id, meta: { host, command: preview, authorizedAt }, ip: req.ip });
 
     // Lanzar nmap en background (sin shell, sin input)
     let xmlOutput = '';

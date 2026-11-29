@@ -38,13 +38,14 @@ export default function Dashboard() {
   const ultimo = recientes[0];
   const abiertos = leerPuertos(ultimo?.result?.raw).filter((p) => p.state === 'open');
 
+  // [título, valor, pantalla a la que lleva al darle clic]
   const tarjetas = [
-    ['Escaneos', stats?.totalScans],
-    ['En curso', stats?.runningScans],
-    ['Completados', stats?.completedScans],
-    ['Fallidos', stats?.failedScans],
-    ['Targets', stats?.totalTargets],
-    ['Perfiles', stats?.totalProfiles],
+    ['Escaneos', stats?.totalScans, '/escaneos'],
+    ['En curso', stats?.runningScans, '/escaneos?status=running'],
+    ['Completados', stats?.completedScans, '/escaneos?status=completed'],
+    ['Fallidos', stats?.failedScans, '/escaneos?status=failed'],
+    ['Targets', stats?.totalTargets, '/targets'],
+    ['Perfiles', stats?.totalProfiles, '/perfiles'],
   ];
 
   return (
@@ -55,11 +56,14 @@ export default function Dashboard() {
       </div>
 
       <div className="row g-3 mb-4">
-        {tarjetas.map(([titulo, valor]) => (
+        {tarjetas.map(([titulo, valor, ruta]) => (
           <div className="col-6 col-md-2" key={titulo}>
-            <div className="card text-center"><div className="card-body">
-              <h3>{valor ?? 0}</h3><small>{titulo}</small>
-            </div></div>
+            {/* Toda la tarjeta es un enlace a su pantalla */}
+            <Link to={ruta} className="card text-center text-decoration-none text-reset tarjeta-enlace">
+              <div className="card-body">
+                <h3>{valor ?? 0}</h3><small>{titulo}</small>
+              </div>
+            </Link>
           </div>
         ))}
       </div>

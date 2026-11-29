@@ -35,6 +35,7 @@ async function updateMe(req, res, next) {
     if (data.name)     user.name  = data.name;
     if (data.email)    user.email = data.email;
     if (data.password) user.passwordHash = await bcrypt.hash(data.password, 10);
+    if (data.avatar !== undefined) user.avatar = data.avatar; // null quita la foto
 
     log({ userId: user.id, action: 'user.update', entity: 'users', entityId: user.id, ip: req.ip });
     res.json(safeUser(user));

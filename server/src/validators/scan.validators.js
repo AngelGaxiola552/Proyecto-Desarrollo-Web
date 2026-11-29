@@ -10,6 +10,8 @@ const scanCreateSchema = z.object({
   tags:        z.array(z.string().trim().max(30)).max(10).default([]),
   notes:       z.string().trim().max(500).default(''),
   authorized:  z.literal(true, { errorMap: () => ({ message: 'Debes confirmar que tienes autorización' }) }),
+  // Momento exacto en que el usuario marcó "Tengo autorización" (fecha ISO, ej. 2026-11-28T20:15:42.123Z)
+  authorizedAt: z.string().datetime({ message: 'Fecha de autorización inválida' }).optional(),
 });
 
 const scanUpdateSchema = z.object({

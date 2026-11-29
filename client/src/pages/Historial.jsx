@@ -2,7 +2,7 @@
 // GET /api/scans con búsqueda, filtros (target, estado, etiqueta, fechas), orden y paginado.
 // Editar (PATCH), borrar (DELETE) y cancelar (POST /:id/cancel) desde la tabla.
 import { useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useMensaje } from '../context/MensajeContext';
 import { api, query } from '../api';
@@ -17,7 +17,15 @@ export default function Historial() {
   const { usuario } = useAuth();
   const { mostrarMensaje } = useMensaje();
 
-  const [filtros, setFiltros] = useState(FILTROS_INICIALES);
+  // Si llega con ?status=running (desde las tarjetas del Dashboard), empieza con ese filtro
+  const [params] = useSearchParams();
+  const [filtros, setFiltros] = useState({ ...FILTROS_INICIALES, status: params.get('status') || '' });
+
+  // Si la URL cambia estando ya en esta pantalla (ej. clic en "Historial" del menú), actualizamos el filtro
+  useEffect(() => {
+    const status = params.get('status') || '';
+    if (status !== filtros.status) setFiltros({ ...filtros, status, page: 1 });
+  }, [params]);
   const [busqueda, setBusqueda] = useState('');
   const [resultado, setResultado] = useState({ items: [], total: 0, page: 1, pages: 1 });
   const [targets, setTargets] = useState([]);

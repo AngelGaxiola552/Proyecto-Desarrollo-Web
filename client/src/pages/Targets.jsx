@@ -1,8 +1,9 @@
 // Pantalla 8a: Targets (objetivos que el usuario puede escanear).
 // CRUD: GET/POST /api/targets, PATCH/DELETE /api/targets/:id
 // Búsqueda por alias/host/notas, filtro por etiqueta, orden y paginado (lo hace el backend).
+// Si llega con ?nuevo=1 abre el modal de crear; con &volver=escaneo, al guardar regresa a Nuevo escaneo.
 import { useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useMensaje } from '../context/MensajeContext';
 import { api, query } from '../api';
@@ -25,6 +26,15 @@ export default function Targets() {
   const [errores, setErrores] = useState({});
   const [borrando, setBorrando] = useState(null);
   const [guardando, setGuardando] = useState(false);
+
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const volverAEscaneo = params.get('volver') === 'escaneo';
+
+  // Si venimos de Nuevo escaneo sin targets, abrimos de una vez el modal de crear
+  useEffect(() => {
+    if (params.get('nuevo') === '1') setForm({ ...VACIO });
+  }, []);
 
   // Cada vez que cambian los filtros se vuelve a pedir la lista al servidor
   useEffect(() => {
@@ -77,8 +87,13 @@ export default function Targets() {
         await api(`/targets/${form.id}`, { method: 'PATCH', body: datos });
         mostrarMensaje('exito', 'Target actualizado');
       } else {
-        await api('/targets', { method: 'POST', body: datos });
+        const creado = await api('/targets', { method: 'POST', body: datos });
         mostrarMensaje('exito', 'Target creado');
+        // Si venía de Nuevo escaneo, lo regresamos con el target ya seleccionado
+        if (volverAEscaneo) {
+          navigate(`/escaneos/nuevo?target=${creado.id}`);
+          return;
+        }
       }
       setForm(null);
       cargar(); // refresca la tabla sin recargar la página
@@ -111,6 +126,12 @@ export default function Targets() {
           Nuevo target
         </button>
       </div>
+
+      {volverAEscaneo && (
+        <div className="alert alert-info">
+          Para escanear necesitas al menos un target. Al guardarlo regresarás a Nuevo escaneo.
+        </div>
+      )}
 
       <div className="row g-2 mb-3">
         <div className="col-md-6">

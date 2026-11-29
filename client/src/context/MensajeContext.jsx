@@ -4,8 +4,11 @@ import { createContext, useContext, useState } from 'react';
 
 const MensajeContext = createContext(null);
 
+// Clase de Bootstrap para cada tipo de mensaje
+const COLORES = { exito: 'alert-success', error: 'alert-danger', info: 'alert-info' };
+
 export function MensajeProvider({ children }) {
-  const [mensaje, setMensaje] = useState(null); // { tipo: 'exito' | 'error', texto }
+  const [mensaje, setMensaje] = useState(null); // { tipo: 'exito' | 'error' | 'info', texto }
 
   function mostrarMensaje(tipo, texto) {
     setMensaje({ tipo, texto });
@@ -17,7 +20,7 @@ export function MensajeProvider({ children }) {
       {children}
       {mensaje && (
         <div
-          className={`alert ${mensaje.tipo === 'exito' ? 'alert-success' : 'alert-danger'} position-fixed shadow`}
+          className={`alert ${COLORES[mensaje.tipo]} position-fixed shadow`}
           style={{ top: 70, right: 20, zIndex: 2000, minWidth: 260 }}
         >
           {mensaje.texto}

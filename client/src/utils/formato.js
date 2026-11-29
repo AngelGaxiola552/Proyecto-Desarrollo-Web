@@ -1,8 +1,9 @@
 // Funciones pequeñas para mostrar datos de forma legible.
 
+// timeStyle 'medium' incluye los segundos: 28/11/26, 8:49:05 p.m.
 export function fecha(valor) {
   if (!valor) return '—';
-  return new Date(valor).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
+  return new Date(valor).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'medium' });
 }
 
 export function duracion(ms) {

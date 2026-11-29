@@ -1,6 +1,7 @@
 // Pantalla 9: Perfil del usuario.
 // Carga los datos con GET /api/users/me, los edita con PATCH /api/users/me
 // y elimina la cuenta con DELETE /api/users/me (pide contraseña).
+// La foto de perfil se sube como archivo, se reduce en el navegador y se guarda con PATCH /api/users/me.
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -8,7 +9,9 @@ import { useMensaje } from '../context/MensajeContext';
 import { api } from '../api';
 import Modal from '../components/Modal';
 import Loader from '../components/Loader';
+import Avatar from '../components/Avatar';
 import { fecha } from '../utils/formato';
+import { validarImagen, reducirImagen } from '../utils/imagen';
 
 export default function Perfil() {
   const { usuario, setUsuario } = useAuth();
@@ -25,6 +28,7 @@ export default function Perfil() {
   const [mostrarEliminar, setMostrarEliminar] = useState(false);
   const [passConfirm, setPassConfirm] = useState('');
   const [errorEliminar, setErrorEliminar] = useState('');
+  const [subiendoFoto, setSubiendoFoto] = useState(false);
 
   useEffect(() => {
     if (!usuario) return;
@@ -36,6 +40,40 @@ export default function Perfil() {
 
   if (!usuario) return <Navigate to="/login" replace />;
   if (cargando) return <Loader texto="Cargando perfil..." />;
+
+  // Se ejecuta al elegir un archivo en el input de la foto
+  async function cambiarFoto(evento) {
+    const archivo = evento.target.files[0];
+    evento.target.value = ''; // permite volver a elegir el mismo archivo después
+    if (!archivo) return;
+
+    const error = validarImagen(archivo);
+    if (error) {
+      mostrarMensaje('error', error);
+      return;
+    }
+    try {
+      const avatar = await reducirImagen(archivo);
+      await guardarFoto(avatar);
+    } catch (err) {
+      mostrarMensaje('error', err.message); // p. ej. "El archivo no es una imagen válida"
+    }
+  }
+
+  // avatar = texto base64 de la imagen, o null para quitar la foto
+  async function guardarFoto(avatar) {
+    setSubiendoFoto(true);
+    try {
+      const actualizado = await api('/users/me', { method: 'PATCH', body: { avatar } });
+      setDatos(actualizado);
+      setUsuario(actualizado); // la foto del header cambia sin recargar
+      mostrarMensaje('exito', avatar ? 'Foto de perfil actualizada' : 'Foto de perfil eliminada');
+    } catch (err) {
+      mostrarMensaje('error', err.message);
+    } finally {
+      setSubiendoFoto(false);
+    }
+  }
 
   function validar() {
     const e = {};
@@ -105,6 +143,29 @@ export default function Perfil() {
 
         <div className="card mb-3">
           <div className="card-body">
+            {/* Foto de perfil */}
+            <div className="d-flex align-items-center gap-3 mb-3">
+              <Avatar usuario={datos} tamano={96} />
+              <div>
+                {subiendoFoto ? (
+                  <Loader texto="Subiendo foto..." />
+                ) : (
+                  <>
+                    {/* El label funciona como botón y abre el selector de archivos del input oculto */}
+                    <label className="btn btn-outline-primary btn-sm me-2 mb-0">
+                      {datos?.avatar ? 'Cambiar foto' : 'Subir foto'}
+                      <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={cambiarFoto} />
+                    </label>
+                    {datos?.avatar && (
+                      <button className="btn btn-outline-danger btn-sm" onClick={() => guardarFoto(null)}>
+                        Quitar foto
+                      </button>
+                    )}
+                    <div className="small text-muted mt-1">PNG, JPG o WEBP de hasta 5 MB</div>
+                  </>
+                )}
+              </div>
+            </div>
             <dl className="row mb-0">
               <dt className="col-sm-4">Nombre</dt>
               <dd className="col-sm-8">{datos?.name}</dd>

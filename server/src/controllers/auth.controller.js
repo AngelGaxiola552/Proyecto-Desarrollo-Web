@@ -57,7 +57,7 @@ async function login(req, res, next) {
     log({ userId: user.id, action: 'user.login', entity: 'users', entityId: user.id, ip: req.ip });
 
     issueToken(user, res);
-    return res.json({ id: user.id, name: user.name, email: user.email, role: user.role });
+    return res.json({ id: user.id, name: user.name, email: user.email, role: user.role, avatar: user.avatar || null });
   } catch (err) {
     next(err);
   }

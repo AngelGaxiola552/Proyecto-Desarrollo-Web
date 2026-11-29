@@ -2,6 +2,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useMensaje } from '../context/MensajeContext';
+import Avatar from './Avatar';
 
 export default function Header() {
   const { usuario, logout } = useAuth();
@@ -33,7 +34,10 @@ export default function Header() {
             <Link className="nav-link text-white" to="/perfiles">Perfiles</Link>
             <Link className="nav-link text-white" to="/actividad">Actividad</Link>
             {usuario.role === 'admin' && <Link className="nav-link text-white" to="/admin/usuarios">Admin</Link>}
-            <Link className="nav-link text-warning" to="/perfil">Hola, {usuario.name}</Link>
+            <Link className="nav-link text-warning d-flex align-items-center gap-2" to="/perfil">
+              <Avatar usuario={usuario} tamano={28} />
+              Hola, {usuario.name}
+            </Link>
             <button className="btn btn-outline-light btn-sm" onClick={cerrarSesion}>
               Cerrar sesión
             </button>

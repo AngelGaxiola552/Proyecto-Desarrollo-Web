@@ -99,6 +99,7 @@ export default function DetalleEscaneo() {
         <div className="col-lg-4">
           <div className="card h-100">
             <div className="card-body small">
+              <p className="mb-1"><strong>Autorización confirmada:</strong> {fecha(escaneo.authorizedAt)}</p>
               <p className="mb-1"><strong>Inicio:</strong> {fecha(escaneo.startedAt)}</p>
               <p className="mb-1"><strong>Fin:</strong> {fecha(escaneo.finishedAt)}</p>
               <p className="mb-1"><strong>Duración:</strong> {duracion(escaneo.durationMs)}</p>

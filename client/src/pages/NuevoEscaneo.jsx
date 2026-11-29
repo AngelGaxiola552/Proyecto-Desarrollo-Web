@@ -10,7 +10,7 @@ import { api } from '../api';
 import Modal from '../components/Modal';
 import Loader from '../components/Loader';
 import OpcionesNmap, { OPCIONES_INICIALES, opcionesParaApi, opcionesDeApi, errorPuertos } from '../components/OpcionesNmap';
-import { ESTADOS } from '../utils/formato';
+import { ESTADOS, fecha } from '../utils/formato';
 
 export default function NuevoEscaneo() {
   const { usuario } = useAuth();
@@ -31,6 +31,7 @@ export default function NuevoEscaneo() {
 
   const [modal, setModal] = useState(null); // null, 'confirmar' o 'progreso'
   const [autorizado, setAutorizado] = useState(false);
+  const [autorizadoEn, setAutorizadoEn] = useState(null); // fecha y hora exacta en que se marcó la casilla
   const [enviando, setEnviando] = useState(false);
   const [escaneo, setEscaneo] = useState(null); // escaneo en curso (para el modal de progreso)
 
@@ -38,7 +39,16 @@ export default function NuevoEscaneo() {
   useEffect(() => {
     if (!usuario) return;
     Promise.all([api('/targets?limit=50'), api('/profiles?limit=50')])
-      .then(([t, p]) => { setTargets(t.items); setPerfiles(p.items); })
+      .then(([t, p]) => {
+        // Sin targets no se puede escanear: lo mandamos a crear uno y luego regresa aquí
+        if (t.items.length === 0) {
+          mostrarMensaje('info', 'Primero crea un target para poder escanear');
+          navigate('/targets?nuevo=1&volver=escaneo', { replace: true });
+          return;
+        }
+        setTargets(t.items);
+        setPerfiles(p.items);
+      })
       .catch((err) => mostrarMensaje('error', err.message))
       .finally(() => setCargando(false));
   }, []);
@@ -97,11 +107,18 @@ export default function NuevoEscaneo() {
     }
     setErrorTarget('');
     setAutorizado(false);
+    setAutorizadoEn(null);
     setModal('confirmar');
   }
 
+  // Guarda el momento exacto en que se marca la casilla; si se desmarca, se borra
+  function marcarAutorizacion(marcado) {
+    setAutorizado(marcado);
+    setAutorizadoEn(marcado ? new Date().toISOString() : null);
+  }
+
   async function ejecutar() {
-    const datos = { targetId, options: opcionesParaApi(opciones), authorized: true };
+    const datos = { targetId, options: opcionesParaApi(opciones), authorized: true, authorizedAt: autorizadoEn };
     if (nombre.trim()) datos.name = nombre.trim();
 
     setEnviando(true);
@@ -131,12 +148,6 @@ export default function NuevoEscaneo() {
   return (
     <div>
       <h2 className="mb-4">Nuevo escaneo</h2>
-
-      {targets.length === 0 && (
-        <div className="alert alert-info">
-          No tienes targets todavía. <Link to="/targets">Crea uno aquí</Link> para poder escanearlo.
-        </div>
-      )}
 
       <div className="row g-4">
         <div className="col-lg-7">
@@ -203,11 +214,12 @@ export default function NuevoEscaneo() {
           <pre className="bg-dark text-white p-2 rounded">{comando}</pre>
           <div className="form-check">
             <input className="form-check-input" type="checkbox" id="autorizacion"
-              checked={autorizado} onChange={(e) => setAutorizado(e.target.checked)} />
+              checked={autorizado} onChange={(e) => marcarAutorizacion(e.target.checked)} />
             <label className="form-check-label" htmlFor="autorizacion">
               Tengo autorización para escanear este objetivo
             </label>
           </div>
+          {autorizadoEn && <small className="text-muted">Confirmado el {fecha(autorizadoEn)}</small>}
         </Modal>
       )}
 
