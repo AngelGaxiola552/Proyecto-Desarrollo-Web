@@ -1,69 +1,60 @@
-// Contexto de sesión SIMULADO.
-// Guarda en el estado de React la lista de usuarios y quién inició sesión.
-// La lista de usuarios se persiste en localStorage para que los cambios del admin (18/Nov/2026)
-// (crear, editar, borrar) sobrevivan recargas y reinicios del dev server.
-import { createContext, useContext, useState } from 'react';
-import { USUARIOS_INICIALES } from '../data/usuarios';
+// Contexto de sesión real — conectado a la API REST del servidor.
+// La sesión se mantiene mediante cookie httpOnly que el servidor emite al hacer login.
+// Al montar el provider se consulta /api/users/me para restaurar la sesión si la cookie sigue vigente.
+import { createContext, useContext, useState, useEffect } from 'react';
 
 const AuthContext = createContext(null);
-const LS_KEY = 'netscope_usuarios';
 
-// Simula el tiempo que tardaría el servidor en responder
-const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const API = '/api'; // el proxy de Vite reenvía /api → http://localhost:3001
 
-// Carga la lista desde localStorage; si no existe usa los datos iniciales del archivo.
-function cargarUsuarios() {
-  try {
-    const guardados = localStorage.getItem(LS_KEY);
-    if (guardados) return JSON.parse(guardados);
-  } catch {
-    // JSON corrupto: ignorar y usar los iniciales
-  }
-  return USUARIOS_INICIALES;
+async function apiFetch(path, options = {}) {
+  const res = await fetch(`${API}${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include', // envía/recibe cookies httpOnly
+    ...options,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
+  return body;
 }
 
 export function AuthProvider({ children }) {
-  const [usuarios, setUsuariosState] = useState(cargarUsuarios);
-  const [usuario, setUsuario] = useState(null); // null = nadie ha iniciado sesión
+  const [usuario, setUsuario] = useState(null);
+  const [cargandoSesion, setCargandoSesion] = useState(true);
 
-  // Wrapper que persiste en localStorage cada vez que se modifica la lista
-  function setUsuarios(nuevaLista) {
-    setUsuariosState(nuevaLista);
-    try {
-      localStorage.setItem(LS_KEY, JSON.stringify(nuevaLista));
-    } catch {
-      // localStorage lleno o no disponible: ignorar
-    }
-  }
+  // Al montar: intentar restaurar sesión desde la cookie existente
+  useEffect(() => {
+    apiFetch('/users/me')
+      .then(setUsuario)
+      .catch(() => setUsuario(null))
+      .finally(() => setCargandoSesion(false));
+  }, []);
 
   async function login(email, password) {
-    await esperar(800);
-    const encontrado = usuarios.find(
-      (u) => u.email === email.trim().toLowerCase() && u.password === password
-    );
-    if (!encontrado) {
-      throw new Error('Correo o contraseña incorrectos');
-    }
-    setUsuario(encontrado);
+    const data = await apiFetch('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    setUsuario(data);
   }
 
   async function registrar({ name, email, password }) {
-    await esperar(800);
-    const correo = email.trim().toLowerCase();
-    if (usuarios.some((u) => u.email === correo)) {
-      throw new Error('Ese correo ya está registrado');
-    }
-    const nuevo = { id: Date.now(), name: name.trim(), email: correo, password, role: 'user' };
-    setUsuarios([...usuarios, nuevo]);
-    setUsuario(nuevo); // al registrarse queda con la sesión iniciada
+    const data = await apiFetch('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ name, email, password }),
+    });
+    setUsuario(data);
   }
 
-  function logout() {
+  async function logout() {
+    await apiFetch('/auth/logout', { method: 'POST' }).catch(() => {});
     setUsuario(null);
   }
 
+  if (cargandoSesion) return null; // espera a saber si hay sesión antes de renderizar
+
   return (
-    <AuthContext.Provider value={{ usuario, usuarios, setUsuarios, login, registrar, logout }}>
+    <AuthContext.Provider value={{ usuario, login, registrar, logout }}>
       {children}
     </AuthContext.Provider>
   );
