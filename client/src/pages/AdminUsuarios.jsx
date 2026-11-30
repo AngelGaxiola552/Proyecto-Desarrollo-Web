@@ -1,22 +1,43 @@
 // Pantalla 11: Administración de usuarios. Solo accesible para administradores.
 // Tabla con todos los usuarios; modal de crear/editar usuario; modal de borrado.
-// La lista de usuarios viene del AuthContext y se persiste en localStorage.
-import { useState } from 'react';
+// Conectado a la API REST: GET/POST/PATCH/DELETE /api/users
+import { useState, useEffect, useCallback } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Modal from '../components/Modal';
 
 const USUARIO_VACIO = { id: null, name: '', email: '', password: '', role: 'user' };
 
+async function apiFetch(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    ...options,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Error ${res.status}`);
+  return body;
+}
+
 export default function AdminUsuarios() {
-  const { usuario, usuarios, setUsuarios } = useAuth();
+  const { usuario } = useAuth();
+  const [usuarios, setUsuarios] = useState([]);
   const [editando, setEditando] = useState(null);  // null = modal cerrado
   const [borrando, setBorrando] = useState(null);  // null = modal cerrado
   const [errores, setErrores] = useState({});
+  const [errorApi, setErrorApi] = useState('');
 
   // Solo admins pueden ver esta pantalla
   if (!usuario) return <Navigate to="/login" replace />;
   if (usuario.role !== 'admin') return <Navigate to="/dashboard" replace />;
+
+  const cargarUsuarios = useCallback(() => {
+    apiFetch('/api/users')
+      .then((data) => setUsuarios(data.items))
+      .catch((err) => setErrorApi(err.message));
+  }, []);
+
+  useEffect(() => { cargarUsuarios(); }, [cargarUsuarios]);
 
   /* ── validación del formulario ── */
   function validar(form) {
@@ -31,39 +52,49 @@ export default function AdminUsuarios() {
   /* ── abrir modal en modo "crear" ── */
   function abrirCrear() {
     setErrores({});
+    setErrorApi('');
     setEditando({ ...USUARIO_VACIO });
   }
 
   /* ── abrir modal en modo "editar" ── */
   function abrirEditar(u) {
     setErrores({});
+    setErrorApi('');
     setEditando({ ...u, password: '' }); // no se muestra la contraseña guardada
   }
 
   /* ── guardar (crear o editar) ── */
-  function guardar() {
+  async function guardar() {
     const e = validar(editando);
     setErrores(e);
     if (Object.keys(e).length > 0) return;
 
-    if (editando.id) {
-      // Editar existente
-      setUsuarios(usuarios.map((u) =>
-        u.id === editando.id
-          ? { ...u, name: editando.name, email: editando.email, role: editando.role, ...(editando.password ? { password: editando.password } : {}) }
-          : u
-      ));
-    } else {
-      // Crear nuevo
-      setUsuarios([...usuarios, { ...editando, id: Date.now() }]);
+    try {
+      const body = { name: editando.name, email: editando.email, role: editando.role };
+      if (editando.password) body.password = editando.password;
+
+      if (editando.id) {
+        await apiFetch(`/api/users/${editando.id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      } else {
+        await apiFetch('/api/users', { method: 'POST', body: JSON.stringify({ ...body, password: editando.password }) });
+      }
+      setEditando(null);
+      cargarUsuarios();
+    } catch (err) {
+      setErrorApi(err.message);
     }
-    setEditando(null);
   }
 
   /* ── confirmar borrado ── */
-  function confirmarBorrado() {
-    setUsuarios(usuarios.filter((u) => u.id !== borrando.id));
-    setBorrando(null);
+  async function confirmarBorrado() {
+    try {
+      await apiFetch(`/api/users/${borrando.id}`, { method: 'DELETE' });
+      setBorrando(null);
+      cargarUsuarios();
+    } catch (err) {
+      setErrorApi(err.message);
+      setBorrando(null);
+    }
   }
 
   /* ── helper: cambio de campo en el formulario ── */
@@ -79,12 +110,17 @@ export default function AdminUsuarios() {
         <button className="btn btn-primary" onClick={abrirCrear}>Crear usuario</button>
       </div>
 
+      {errorApi && <div className="alert alert-danger">{errorApi}</div>}
+
       <div className="card">
         <table className="table mb-0 align-middle">
           <thead>
             <tr><th>#</th><th>Nombre</th><th>Correo</th><th>Rol</th><th></th></tr>
           </thead>
           <tbody>
+            {usuarios.length === 0 && (
+              <tr><td colSpan="5" className="text-center text-muted py-4">Sin usuarios.</td></tr>
+            )}
             {usuarios.map((u) => (
               <tr key={u.id}>
                 <td>{u.id}</td>
