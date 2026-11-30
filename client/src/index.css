@@ -7,3 +7,12 @@ body {
   max-width: 420px;
   margin: 0 auto;
 }
+
+/* Tarjetas del Dashboard: se resaltan al pasar el mouse para indicar que se les puede dar clic */
+.tarjeta-enlace {
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.tarjeta-enlace:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}

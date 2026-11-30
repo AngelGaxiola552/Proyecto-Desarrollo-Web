@@ -9,6 +9,14 @@ const updateMeSchema = z.object({
     .regex(/[A-Z]/)
     .regex(/[0-9]/)
     .optional(),
+  // Foto de perfil: la imagen va dentro del texto en base64 (no es una URL externa).
+  // null = quitar la foto. Máximo ~300 KB; el frontend la reduce a 256x256 antes de enviarla.
+  avatar: z
+    .string()
+    .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'La foto debe ser una imagen PNG, JPG o WEBP')
+    .max(300000, 'La foto es demasiado grande')
+    .nullable()
+    .optional(),
 });
 
 const deleteMeSchema = z.object({

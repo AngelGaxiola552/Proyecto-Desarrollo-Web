@@ -31,7 +31,8 @@ app.use(rateLimit({
 }));
 
 // ── Parsers ────────────────────────────────────────────────────────────────
-app.use(express.json());
+// Límite de 1 MB para que quepa la foto de perfil (base64)
+app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
 // ── Rutas ──────────────────────────────────────────────────────────────────
