@@ -3,70 +3,80 @@
 // GET    /api/targets/:id   — Detalle
 // PATCH  /api/targets/:id   — Editar
 // DELETE /api/targets/:id   — Borrar
-const { targets, newId } = require('../data/store');
+const Target = require('../models/Target');
 const { targetSchema, targetUpdateSchema } = require('../validators/target.validators');
 const { log } = require('../services/activityLogger');
 
 function ownOrAdmin(target, req, res) {
-  if (target.userId !== req.user.id && req.user.role !== 'admin') {
+  if (target.userId.toString() !== req.user.id && req.user.role !== 'admin') {
     res.status(403).json({ error: 'Sin permiso' });
     return false;
   }
   return true;
 }
 
-function listTargets(req, res) {
-  const { q = '', tag = '', sort = 'alias', page = '1', limit = '10' } = req.query;
-  let result = targets.filter((t) => t.userId === req.user.id);
-  if (q)   result = result.filter((t) => t.alias.toLowerCase().includes(q.toLowerCase()) || t.host.toLowerCase().includes(q.toLowerCase()) || t.notes.toLowerCase().includes(q.toLowerCase()));
-  if (tag) result = result.filter((t) => t.tags.includes(tag));
-  if (sort === 'alias') result.sort((a, b) => a.alias.localeCompare(b.alias));
-  else                  result.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+async function listTargets(req, res, next) {
+  try {
+    const { q = '', tag = '', sort = 'alias', page = '1', limit = '10' } = req.query;
+    const filter = { userId: req.user.id };
+    if (tag) filter.tags = tag;
+    if (q) filter.$or = [
+      { alias: { $regex: q, $options: 'i' } },
+      { host:  { $regex: q, $options: 'i' } },
+      { notes: { $regex: q, $options: 'i' } },
+    ];
 
-  const total  = result.length;
-  const pageN  = Math.max(1, parseInt(page));
-  const limitN = Math.min(50, Math.max(1, parseInt(limit)));
-  const items  = result.slice((pageN - 1) * limitN, pageN * limitN);
-  res.json({ items, total, page: pageN, pages: Math.ceil(total / limitN) });
+    const sortObj = sort === 'alias' ? { alias: 1 } : { createdAt: -1 };
+    const pageN   = Math.max(1, parseInt(page));
+    const limitN  = Math.min(50, Math.max(1, parseInt(limit)));
+    const [items, total] = await Promise.all([
+      Target.find(filter).sort(sortObj).skip((pageN - 1) * limitN).limit(limitN),
+      Target.countDocuments(filter),
+    ]);
+
+    res.json({ items, total, page: pageN, pages: Math.ceil(total / limitN) });
+  } catch (err) { next(err); }
 }
 
-function createTarget(req, res, next) {
+async function createTarget(req, res, next) {
   try {
     const data   = targetSchema.parse(req.body);
-    const target = { id: newId(), userId: req.user.id, ...data, createdAt: new Date() };
-    targets.push(target);
-    log({ userId: req.user.id, action: 'target.create', entity: 'targets', entityId: target.id, ip: req.ip });
+    const target = await Target.create({ userId: req.user.id, ...data });
+    log({ userId: req.user.id, action: 'target.create', entity: 'targets', entityId: target._id, ip: req.ip });
     res.status(201).json(target);
   } catch (err) { next(err); }
 }
 
-function getTarget(req, res) {
-  const target = targets.find((t) => t.id === req.params.id);
-  if (!target) return res.status(404).json({ error: 'Target no encontrado' });
-  if (!ownOrAdmin(target, req, res)) return;
-  res.json(target);
+async function getTarget(req, res, next) {
+  try {
+    const target = await Target.findById(req.params.id);
+    if (!target) return res.status(404).json({ error: 'Target no encontrado' });
+    if (!ownOrAdmin(target, req, res)) return;
+    res.json(target);
+  } catch (err) { next(err); }
 }
 
-function updateTarget(req, res, next) {
+async function updateTarget(req, res, next) {
   try {
-    const target = targets.find((t) => t.id === req.params.id);
+    const target = await Target.findById(req.params.id);
     if (!target) return res.status(404).json({ error: 'Target no encontrado' });
     if (!ownOrAdmin(target, req, res)) return;
 
     const data = targetUpdateSchema.parse(req.body);
     Object.assign(target, data);
-    log({ userId: req.user.id, action: 'target.update', entity: 'targets', entityId: target.id, ip: req.ip });
+    await target.save();
+    log({ userId: req.user.id, action: 'target.update', entity: 'targets', entityId: target._id, ip: req.ip });
     res.json(target);
   } catch (err) { next(err); }
 }
 
-function deleteTarget(req, res, next) {
+async function deleteTarget(req, res, next) {
   try {
-    const idx = targets.findIndex((t) => t.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'Target no encontrado' });
-    if (!ownOrAdmin(targets[idx], req, res)) return;
-    const [removed] = targets.splice(idx, 1);
-    log({ userId: req.user.id, action: 'target.delete', entity: 'targets', entityId: removed.id, ip: req.ip });
+    const target = await Target.findById(req.params.id);
+    if (!target) return res.status(404).json({ error: 'Target no encontrado' });
+    if (!ownOrAdmin(target, req, res)) return;
+    log({ userId: req.user.id, action: 'target.delete', entity: 'targets', entityId: target._id, ip: req.ip });
+    await target.deleteOne();
     res.json({ message: 'Target eliminado' });
   } catch (err) { next(err); }
 }

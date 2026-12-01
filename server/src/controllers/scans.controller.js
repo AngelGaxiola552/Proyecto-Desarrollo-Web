@@ -5,20 +5,22 @@
 // PATCH /api/scans/:id       — Editar nombre, notas, etiquetas
 // POST /api/scans/:id/cancel — Cancelar escaneo en curso
 // DELETE /api/scans/:id      — Borrar del historial
-const { spawn } = require('child_process');
-const { scans, targets, profiles, newId } = require('../data/store');
+const { spawn }  = require('child_process');
+const Scan       = require('../models/Scan');
+const Target     = require('../models/Target');
+const Profile    = require('../models/Profile');
 const { scanCreateSchema, scanUpdateSchema, previewSchema } = require('../validators/scan.validators');
 const { buildArgs, buildPreview } = require('../services/buildCommand');
 const { log } = require('../services/activityLogger');
 
-const MAX_CONCURRENT = 2;      // máximo de escaneos simultáneos por usuario
-const SCAN_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutos
+const MAX_CONCURRENT   = 2;
+const SCAN_TIMEOUT_MS  = 5 * 60 * 1000; // 5 minutos
 
-// Mapa de procesos activos: scanId → ChildProcess
+// Mapa de procesos activos: scanId (string) → ChildProcess
 const activeProcesses = new Map();
 
 function ownOrAdmin(scan, req, res) {
-  if (scan.userId !== req.user.id && req.user.role !== 'admin') {
+  if (scan.userId.toString() !== req.user.id && req.user.role !== 'admin') {
     res.status(403).json({ error: 'Sin permiso' });
     return false;
   }
@@ -34,20 +36,20 @@ function preview(req, res, next) {
 }
 
 // ── Crear y lanzar ─────────────────────────────────────────────────────────
-function createScan(req, res, next) {
+async function createScan(req, res, next) {
   try {
     const data = scanCreateSchema.parse(req.body);
 
     // Regla: máximo MAX_CONCURRENT escaneos en curso por usuario
-    const running = scans.filter((s) => s.userId === req.user.id && s.status === 'running');
-    if (running.length >= MAX_CONCURRENT) {
+    const runningCount = await Scan.countDocuments({ userId: req.user.id, status: 'running' });
+    if (runningCount >= MAX_CONCURRENT) {
       return res.status(429).json({ error: `No puedes tener más de ${MAX_CONCURRENT} escaneos en curso` });
     }
 
     // Resolver host: desde target o directo
     let host = data.hostSnapshot;
     if (data.targetId) {
-      const target = targets.find((t) => t.id === data.targetId && t.userId === req.user.id);
+      const target = await Target.findOne({ _id: data.targetId, userId: req.user.id });
       if (!target) return res.status(404).json({ error: 'Target no encontrado' });
       host = target.host;
     }
@@ -56,136 +58,140 @@ function createScan(req, res, next) {
     // Resolver opciones: desde perfil o directas
     let options = data.options || {};
     if (data.profileId) {
-      const profile = profiles.find((p) => p.id === data.profileId && p.userId === req.user.id);
+      const profile = await Profile.findOne({ _id: data.profileId, userId: req.user.id });
       if (!profile) return res.status(404).json({ error: 'Perfil no encontrado' });
-      options = { ...profile.options, ...options };
+      options = { ...profile.options.toObject(), ...options };
     }
 
     const args    = buildArgs(host, options);
-    const preview = buildPreview(host, options);
+    const cmdPrev = buildPreview(host, options);
 
-    // Cuándo se marcó "Tengo autorización". Si no llega o viene con una fecha futura, se usa la hora actual.
     const ahora = new Date();
-    const authorizedAt = data.authorizedAt && new Date(data.authorizedAt) <= ahora ? new Date(data.authorizedAt) : ahora;
+    const authorizedAt = data.authorizedAt && new Date(data.authorizedAt) <= ahora
+      ? new Date(data.authorizedAt) : ahora;
 
-    const scan = {
-      id:             newId(),
+    const scan = await Scan.create({
       userId:         req.user.id,
       name:           data.name || `Escaneo ${host}`,
       targetId:       data.targetId || null,
       hostSnapshot:   host,
       profileId:      data.profileId || null,
       options,
-      commandPreview: preview,
+      commandPreview: cmdPrev,
       authorizedAt,
       status:         'running',
       startedAt:      new Date(),
-      finishedAt:     null,
-      durationMs:     null,
-      tags:           data.tags,
-      notes:          data.notes,
-      result:         null,
-    };
-    scans.unshift(scan);
+      tags:           data.tags || [],
+      notes:          data.notes || '',
+    });
 
-    log({ userId: req.user.id, action: 'scan.start', entity: 'scans', entityId: scan.id, meta: { host, command: preview, authorizedAt }, ip: req.ip });
+    log({ userId: req.user.id, action: 'scan.start', entity: 'scans', entityId: scan._id, meta: { host, command: cmdPrev, authorizedAt }, ip: req.ip });
 
-    // Lanzar nmap en background (sin shell, sin input)
-    let xmlOutput = '';
+    // Lanzar nmap en background
+    let xmlOutput   = '';
     let errorOutput = '';
-
     const proc = spawn('nmap', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    activeProcesses.set(scan.id, proc);
+    activeProcesses.set(scan._id.toString(), proc);
 
-    const timer = setTimeout(() => {
+    const timer = setTimeout(async () => {
       proc.kill('SIGTERM');
-      scan.status    = 'failed';
-      scan.finishedAt = new Date();
-      scan.durationMs = Date.now() - scan.startedAt.getTime();
-      activeProcesses.delete(scan.id);
-      log({ userId: scan.userId, action: 'scan.timeout', entity: 'scans', entityId: scan.id, ip: '' });
+      activeProcesses.delete(scan._id.toString());
+      await Scan.findByIdAndUpdate(scan._id, {
+        status: 'failed', finishedAt: new Date(), durationMs: Date.now() - scan.startedAt.getTime(),
+      });
+      log({ userId: scan.userId, action: 'scan.timeout', entity: 'scans', entityId: scan._id, ip: '' });
     }, SCAN_TIMEOUT_MS);
 
     proc.stdout.on('data', (chunk) => { xmlOutput += chunk.toString(); });
     proc.stderr.on('data', (chunk) => { errorOutput += chunk.toString(); });
 
-    // Si nmap no se pudo ejecutar (por ejemplo, no está instalado), marcamos el escaneo
-    // como fallido. Sin este manejador, Node lanza el error y el servidor completo se cae.
-    proc.on('error', (err) => {
+    proc.on('error', async (err) => {
       clearTimeout(timer);
-      activeProcesses.delete(scan.id);
-      if (scan.status !== 'running') return;
-      scan.status     = 'failed';
-      scan.finishedAt = new Date();
-      scan.durationMs = Date.now() - scan.startedAt.getTime();
-      scan.result     = { error: err.code === 'ENOENT' ? 'Nmap no está instalado en el servidor' : err.message };
-      log({ userId: scan.userId, action: 'scan.failed', entity: 'scans', entityId: scan.id, meta: { error: scan.result.error }, ip: '' });
+      activeProcesses.delete(scan._id.toString());
+      const errorMsg = err.code === 'ENOENT' ? 'Nmap no está instalado en el servidor' : err.message;
+      await Scan.findByIdAndUpdate(scan._id, {
+        status: 'failed', finishedAt: new Date(),
+        durationMs: Date.now() - scan.startedAt.getTime(),
+        result: { error: errorMsg },
+      });
+      log({ userId: scan.userId, action: 'scan.failed', entity: 'scans', entityId: scan._id, meta: { error: errorMsg }, ip: '' });
     });
 
-    proc.on('close', (code) => {
+    proc.on('close', async (code) => {
       clearTimeout(timer);
-      activeProcesses.delete(scan.id);
-      // Si ya se canceló, se marcó por tiempo excedido o falló al iniciar, no sobrescribimos su estado
-      if (scan.status !== 'running') return;
-      scan.finishedAt = new Date();
-      scan.durationMs = Date.now() - scan.startedAt.getTime();
+      activeProcesses.delete(scan._id.toString());
 
+      // Verificar si ya fue cancelado o marcado por timeout
+      const current = await Scan.findById(scan._id);
+      if (!current || current.status !== 'running') return;
+
+      const finishedAt = new Date();
+      const durationMs = Date.now() - scan.startedAt.getTime();
+
+      let status, result;
       if (code === 0 && xmlOutput) {
-        try {
-          // fast-xml-parser puede agregarse aquí; por ahora guardamos XML crudo
-          scan.result = { raw: xmlOutput };
-          scan.status = 'completed';
-        } catch {
-          scan.status = 'failed';
-          scan.result = { error: 'Error al parsear XML' };
-        }
+        status = 'completed';
+        result = { raw: xmlOutput };
       } else {
-        scan.status = 'failed';
-        scan.result = { error: errorOutput || 'Nmap terminó con error' };
+        status = 'failed';
+        result = { error: errorOutput || 'Nmap terminó con error' };
       }
 
-      log({ userId: scan.userId, action: `scan.${scan.status}`, entity: 'scans', entityId: scan.id, meta: { durationMs: scan.durationMs }, ip: '' });
+      await Scan.findByIdAndUpdate(scan._id, { status, finishedAt, durationMs, result });
+      log({ userId: scan.userId, action: `scan.${status}`, entity: 'scans', entityId: scan._id, meta: { durationMs }, ip: '' });
     });
 
-    // Respuesta 202 inmediata con el id para que el cliente haga polling
-    res.status(202).json({ id: scan.id, status: scan.status, commandPreview: preview });
+    res.status(202).json({ id: scan._id.toString(), status: scan.status, commandPreview: cmdPrev });
   } catch (err) { next(err); }
 }
 
 // ── Historial ──────────────────────────────────────────────────────────────
-function listScans(req, res) {
-  const { q = '', status = '', targetId = '', tag = '', from = '', to = '', sort = 'recent', page = '1', limit = '10' } = req.query;
-  let result = scans.filter((s) => s.userId === req.user.id);
+async function listScans(req, res, next) {
+  try {
+    const { q = '', status = '', targetId = '', tag = '', from = '', to = '', sort = 'recent', page = '1', limit = '10' } = req.query;
 
-  if (q)        result = result.filter((s) => s.name.toLowerCase().includes(q.toLowerCase()) || s.hostSnapshot.toLowerCase().includes(q.toLowerCase()) || s.notes.toLowerCase().includes(q.toLowerCase()));
-  if (status)   result = result.filter((s) => s.status === status);
-  if (targetId) result = result.filter((s) => s.targetId === targetId);
-  if (tag)      result = result.filter((s) => s.tags.includes(tag));
-  if (from)     result = result.filter((s) => new Date(s.startedAt) >= new Date(from));
-  if (to)       result = result.filter((s) => new Date(s.startedAt) <= new Date(to));
+    const filter = { userId: req.user.id };
+    if (status)   filter.status   = status;
+    if (targetId) filter.targetId = targetId;
+    if (tag)      filter.tags     = tag;
+    if (from || to) {
+      filter.startedAt = {};
+      if (from) filter.startedAt.$gte = new Date(from);
+      if (to)   filter.startedAt.$lte = new Date(to);
+    }
+    if (q) filter.$or = [
+      { name:         { $regex: q, $options: 'i' } },
+      { hostSnapshot: { $regex: q, $options: 'i' } },
+      { notes:        { $regex: q, $options: 'i' } },
+    ];
 
-  if (sort === 'oldest')   result.sort((a, b) => new Date(a.startedAt) - new Date(b.startedAt));
-  else if (sort === 'duration') result.sort((a, b) => (b.durationMs || 0) - (a.durationMs || 0));
-  else                      result.sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
+    const sortMap = { oldest: { startedAt: 1 }, duration: { durationMs: -1 } };
+    const sortObj = sortMap[sort] || { startedAt: -1 };
+    const pageN   = Math.max(1, parseInt(page));
+    const limitN  = Math.min(50, Math.max(1, parseInt(limit)));
+    const [items, total] = await Promise.all([
+      Scan.find(filter).sort(sortObj).skip((pageN - 1) * limitN).limit(limitN),
+      Scan.countDocuments(filter),
+    ]);
 
-  const total  = result.length;
-  const pageN  = Math.max(1, parseInt(page));
-  const limitN = Math.min(50, Math.max(1, parseInt(limit)));
-  res.json({ items: result.slice((pageN - 1) * limitN, pageN * limitN), total, page: pageN, pages: Math.ceil(total / limitN) });
+    res.json({ items, total, page: pageN, pages: Math.ceil(total / limitN) });
+  } catch (err) { next(err); }
 }
 
 // ── Detalle ────────────────────────────────────────────────────────────────
-function getScan(req, res) {
-  const scan = scans.find((s) => s.id === req.params.id);
-  if (!scan) return res.status(404).json({ error: 'Escaneo no encontrado' });
-  if (!ownOrAdmin(scan, req, res)) return;
-  res.json(scan);
+async function getScan(req, res, next) {
+  try {
+    const scan = await Scan.findById(req.params.id);
+    if (!scan) return res.status(404).json({ error: 'Escaneo no encontrado' });
+    if (!ownOrAdmin(scan, req, res)) return;
+    res.json(scan);
+  } catch (err) { next(err); }
 }
 
 // ── Editar metadatos ───────────────────────────────────────────────────────
-function updateScan(req, res, next) {
+async function updateScan(req, res, next) {
   try {
-    const scan = scans.find((s) => s.id === req.params.id);
+    const scan = await Scan.findById(req.params.id);
     if (!scan) return res.status(404).json({ error: 'Escaneo no encontrado' });
     if (!ownOrAdmin(scan, req, res)) return;
 
@@ -194,44 +200,48 @@ function updateScan(req, res, next) {
     if (data.notes !== undefined) scan.notes = data.notes;
     if (data.tags  !== undefined) scan.tags  = data.tags;
 
-    log({ userId: req.user.id, action: 'scan.update', entity: 'scans', entityId: scan.id, ip: req.ip });
+    await scan.save();
+    log({ userId: req.user.id, action: 'scan.update', entity: 'scans', entityId: scan._id, ip: req.ip });
     res.json(scan);
   } catch (err) { next(err); }
 }
 
 // ── Cancelar ───────────────────────────────────────────────────────────────
-function cancelScan(req, res) {
-  const scan = scans.find((s) => s.id === req.params.id);
-  if (!scan) return res.status(404).json({ error: 'Escaneo no encontrado' });
-  if (!ownOrAdmin(scan, req, res)) return;
+async function cancelScan(req, res, next) {
+  try {
+    const scan = await Scan.findById(req.params.id);
+    if (!scan) return res.status(404).json({ error: 'Escaneo no encontrado' });
+    if (!ownOrAdmin(scan, req, res)) return;
 
-  if (scan.status !== 'running') {
-    return res.status(400).json({ error: 'Solo se puede cancelar un escaneo en curso' });
-  }
+    if (scan.status !== 'running') {
+      return res.status(400).json({ error: 'Solo se puede cancelar un escaneo en curso' });
+    }
 
-  const proc = activeProcesses.get(scan.id);
-  if (proc) proc.kill('SIGTERM');
-  activeProcesses.delete(scan.id);
+    const proc = activeProcesses.get(scan._id.toString());
+    if (proc) proc.kill('SIGTERM');
+    activeProcesses.delete(scan._id.toString());
 
-  scan.status     = 'cancelled';
-  scan.finishedAt = new Date();
-  scan.durationMs = Date.now() - new Date(scan.startedAt).getTime();
+    scan.status     = 'cancelled';
+    scan.finishedAt = new Date();
+    scan.durationMs = Date.now() - new Date(scan.startedAt).getTime();
+    await scan.save();
 
-  log({ userId: req.user.id, action: 'scan.cancel', entity: 'scans', entityId: scan.id, ip: req.ip });
-  res.json({ message: 'Escaneo cancelado', scan });
+    log({ userId: req.user.id, action: 'scan.cancel', entity: 'scans', entityId: scan._id, ip: req.ip });
+    res.json({ message: 'Escaneo cancelado', scan });
+  } catch (err) { next(err); }
 }
 
 // ── Borrar ─────────────────────────────────────────────────────────────────
-function deleteScan(req, res, next) {
+async function deleteScan(req, res, next) {
   try {
-    const idx = scans.findIndex((s) => s.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ error: 'Escaneo no encontrado' });
-    if (!ownOrAdmin(scans[idx], req, res)) return;
-    if (scans[idx].status === 'running') {
+    const scan = await Scan.findById(req.params.id);
+    if (!scan) return res.status(404).json({ error: 'Escaneo no encontrado' });
+    if (!ownOrAdmin(scan, req, res)) return;
+    if (scan.status === 'running') {
       return res.status(400).json({ error: 'No puedes borrar un escaneo en curso; cancélalo primero' });
     }
-    const [removed] = scans.splice(idx, 1);
-    log({ userId: req.user.id, action: 'scan.delete', entity: 'scans', entityId: removed.id, ip: req.ip });
+    log({ userId: req.user.id, action: 'scan.delete', entity: 'scans', entityId: scan._id, ip: req.ip });
+    await scan.deleteOne();
     res.json({ message: 'Escaneo eliminado' });
   } catch (err) { next(err); }
 }

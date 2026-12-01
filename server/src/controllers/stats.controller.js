@@ -1,18 +1,22 @@
 // GET /api/stats — Conteos para el dashboard del usuario actual
-const { scans, targets, profiles } = require('../data/store');
+const Scan    = require('../models/Scan');
+const Target  = require('../models/Target');
+const Profile = require('../models/Profile');
 
-function getStats(req, res) {
-  const uid = req.user.id;
-  const userScans = scans.filter((s) => s.userId === uid);
+async function getStats(req, res, next) {
+  try {
+    const uid = req.user.id;
+    const [totalScans, runningScans, completedScans, failedScans, totalTargets, totalProfiles] = await Promise.all([
+      Scan.countDocuments({ userId: uid }),
+      Scan.countDocuments({ userId: uid, status: 'running' }),
+      Scan.countDocuments({ userId: uid, status: 'completed' }),
+      Scan.countDocuments({ userId: uid, status: 'failed' }),
+      Target.countDocuments({ userId: uid }),
+      Profile.countDocuments({ userId: uid }),
+    ]);
 
-  res.json({
-    totalScans:     userScans.length,
-    runningScans:   userScans.filter((s) => s.status === 'running').length,
-    completedScans: userScans.filter((s) => s.status === 'completed').length,
-    failedScans:    userScans.filter((s) => s.status === 'failed').length,
-    totalTargets:   targets.filter((t) => t.userId === uid).length,
-    totalProfiles:  profiles.filter((p) => p.userId === uid).length,
-  });
+    res.json({ totalScans, runningScans, completedScans, failedScans, totalTargets, totalProfiles });
+  } catch (err) { next(err); }
 }
 
 module.exports = { getStats };
